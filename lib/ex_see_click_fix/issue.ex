@@ -32,15 +32,10 @@ defmodule ExSeeClickFix.Issue do
   end
 
   def build_list(params) do
-    params
-    |> Enum.reduce([], fn raw_issue, issues ->
-      case ExSeeClickFix.Issue.build(raw_issue) do
-        {:ok, issue} ->
-          [issue | issues]
-
-        {:error, error} ->
-          raise(error)
-          issues
+    Enum.map(params, fn raw_issue ->
+      case build(raw_issue) do
+        {:ok, issue} -> issue
+        {:error, error} -> raise(error)
       end
     end)
   end
