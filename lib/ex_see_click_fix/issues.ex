@@ -1,58 +1,135 @@
 defmodule ExSeeClickFix.Issues do
   require Logger
 
+  alias ExSeeClickFix.Pagination
+
   @resource "issues"
 
+  # The API rejects any request with page > 25 ("page cannot be greater than
+  # 25"), even though the pagination metadata keeps advertising further pages.
+  @page_limit 25
+
+  @doc """
+  Streams all issues, transparently working around the API's page limit.
+
+  Results are requested sorted by `created_at` ascending. Whenever the next
+  page would exceed the page limit, a new query window is opened with
+  `after` set to the newest `created_at` seen so far, which resets pagination.
+  `after` is inclusive (`created_at >= after`), so issues at the window
+  boundary are returned twice and deduplicated by id.
+
+  Options are passed through to the API, except:
+
+    * `:page_limit` - deepest page requested per window, defaults to 25
+    * `:sort` / `:sort_direction` - always overridden with `created_at` ASC,
+      required for the cursor to advance
+  """
   def stream_list(client, options \\ []) do
+    {page_limit, options} = Keyword.pop(options, :page_limit, @page_limit)
+
+    options =
+      options
+      |> Keyword.put_new(:per_page, 100)
+      |> Keyword.merge(sort: "created_at", sort_direction: "ASC")
+
     Stream.resource(
       fn ->
-        %{pagination: nil, options: options}
+        %{
+          options: options,
+          page_limit: page_limit,
+          pagination: nil,
+          page: nil,
+          window_after: nil,
+          cursor: nil,
+          seen_ids: MapSet.new()
+        }
       end,
-      fn %{options: options, pagination: pagination} = meta ->
-        case request_page(client, pagination, options) do
-          {:ok, :eof} ->
-            {:halt, meta}
-
-          {:ok, %{status: 200} = response} ->
-            issues = get_issues(response)
-            pagination = get_pagination(response)
-
-            Logger.info(
-              "pulled #{ExSeeClickFix.Pagination.progress(pagination)} / #{
-                ExSeeClickFix.Pagination.entries(pagination)
-              }"
-            )
-
-            {issues, %{pagination: pagination, options: options}}
-
-          {:ok, response} ->
-            raise "Something went south: #{inspect(response)}"
+      fn meta ->
+        case advance(meta) do
+          :halt -> {:halt, meta}
+          {:ok, meta} -> fetch_page(client, meta)
         end
       end,
       fn _ -> :ok end
     )
   end
 
-  defp request_page(client, nil, options) do
-    request(client, options)
-  end
+  defp advance(%{pagination: nil} = meta), do: {:ok, meta}
 
-  defp request_page(client, pagination, options) do
-    if ExSeeClickFix.Pagination.has_next_page?(pagination) do
-      next_options = get_next_options(pagination, options)
-      request(client, next_options)
-    else
-      {:ok, :eof}
+  defp advance(%{pagination: pagination, page_limit: page_limit} = meta) do
+    cond do
+      not Pagination.has_next_page?(pagination) ->
+        :halt
+
+      Pagination.next_page(pagination) <= page_limit ->
+        {:ok, %{meta | page: Pagination.next_page(pagination)}}
+
+      true ->
+        next_window(meta)
     end
   end
 
-  defp get_next_options(nil, options), do: options
+  defp next_window(%{cursor: cursor, window_after: window_after} = meta) do
+    if is_nil(cursor) or cursor == window_after do
+      raise "cannot page past page #{meta.page_limit}: " <>
+              "created_at cursor is stuck at #{inspect(cursor)}"
+    end
 
-  defp get_next_options(pagination, options) do
-    next_page = ExSeeClickFix.Pagination.next_page(pagination)
+    Logger.info("page limit reached - starting new window after #{cursor}")
 
+    {:ok, %{meta | window_after: cursor, page: nil, pagination: nil}}
+  end
+
+  defp fetch_page(client, meta) do
+    case request(client, build_query(meta)) do
+      {:ok, %{status: 200} = response} ->
+        pagination = get_pagination(response)
+
+        issues =
+          response
+          |> get_issues()
+          |> Enum.reject(&MapSet.member?(meta.seen_ids, &1.id))
+
+        Logger.info(
+          "pulled #{Pagination.progress(pagination)} / #{Pagination.entries(pagination)}"
+        )
+
+        {issues, %{track_cursor(meta, issues) | pagination: pagination}}
+
+      {:ok, response} ->
+        raise "Something went south: #{inspect(response)}"
+    end
+  end
+
+  defp build_query(%{options: options, window_after: window_after, page: page}) do
     options
-    |> Keyword.merge(page: next_page)
+    |> merge_unless_nil(:after, window_after && DateTime.to_iso8601(window_after))
+    |> merge_unless_nil(:page, page)
+  end
+
+  defp merge_unless_nil(options, _key, nil), do: options
+  defp merge_unless_nil(options, key, value), do: Keyword.merge(options, [{key, value}])
+
+  # Remembers the newest created_at seen (the next window's `after` cursor)
+  # and the ids of the issues carrying that exact timestamp, so the inclusive
+  # boundary of the next window can be deduplicated.
+  defp track_cursor(meta, issues) do
+    Enum.reduce(issues, meta, fn
+      %{created_at: nil}, meta ->
+        meta
+
+      issue, %{cursor: cursor, seen_ids: seen_ids} = meta ->
+        cond do
+          is_nil(cursor) or DateTime.compare(issue.created_at, cursor) == :gt ->
+            %{meta | cursor: issue.created_at, seen_ids: MapSet.new([issue.id])}
+
+          DateTime.compare(issue.created_at, cursor) == :eq ->
+            %{meta | seen_ids: MapSet.put(seen_ids, issue.id)}
+
+          true ->
+            meta
+        end
+    end)
   end
 
   def list(client, options \\ []) do
@@ -69,7 +146,7 @@ defmodule ExSeeClickFix.Issues do
   defp get_pagination(%{body: body}) do
     result =
       get_in(body, ["metadata", "pagination"])
-      |> ExSeeClickFix.Pagination.build()
+      |> Pagination.build()
 
     case result do
       {:ok, pagination} ->
@@ -82,7 +159,7 @@ defmodule ExSeeClickFix.Issues do
   end
 
   def request(client, options \\ []) do
-    default_options = [per_page: 100, sort: "update_at", sort_direction: "DESC"]
+    default_options = [per_page: 100, sort: "created_at", sort_direction: "DESC"]
     query = Keyword.merge(default_options, options)
 
     ExSeeClickFix.Request.get(client, @resource, query: query)

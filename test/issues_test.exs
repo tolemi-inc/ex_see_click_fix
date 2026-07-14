@@ -10,7 +10,7 @@ defmodule ExSeeClickFix.IssuesTest do
         method: :get,
         url: "https://seeclickfix.com/api/v2/issues",
         query: [
-          sort: "update_at",
+          sort: "created_at",
           sort_direction: "DESC",
           per_page: 1,
           place_url: "albany-county-single-page"
@@ -84,7 +84,7 @@ defmodule ExSeeClickFix.IssuesTest do
                 "entries" => 2,
                 "next_page" => 2,
                 "next_page_url" =>
-                  "https://seeclickfix.com/api/v2/issues?page=2&per_page=1&place=albany-county&sort=update_at&sort_direction=DESC",
+                  "https://seeclickfix.com/api/v2/issues?page=2&per_page=1&place=albany-county&sort=created_at&sort_direction=DESC",
                 "page" => 1,
                 "pages" => 2,
                 "per_page" => 1,
@@ -99,9 +99,9 @@ defmodule ExSeeClickFix.IssuesTest do
         method: :get,
         url: "https://seeclickfix.com/api/v2/issues",
         query: [
-          sort: "update_at",
-          sort_direction: "DESC",
           per_page: 1,
+          sort: "created_at",
+          sort_direction: "ASC",
           place_url: "albany-county-two-pages"
         ]
       } ->
@@ -173,7 +173,7 @@ defmodule ExSeeClickFix.IssuesTest do
                 "entries" => 2,
                 "next_page" => 2,
                 "next_page_url" =>
-                  "https://seeclickfix.com/api/v2/issues?page=2&per_page=1&place=albany-county&sort=update_at&sort_direction=DESC",
+                  "https://seeclickfix.com/api/v2/issues?page=2&per_page=1&place=albany-county&sort=created_at&sort_direction=ASC",
                 "page" => 1,
                 "pages" => 2,
                 "per_page" => 1,
@@ -188,9 +188,9 @@ defmodule ExSeeClickFix.IssuesTest do
         method: :get,
         url: "https://seeclickfix.com/api/v2/issues",
         query: [
-          sort: "update_at",
-          sort_direction: "DESC",
           per_page: 1,
+          sort: "created_at",
+          sort_direction: "ASC",
           page: 2,
           place_url: "albany-county-two-pages"
         ]
@@ -263,8 +263,7 @@ defmodule ExSeeClickFix.IssuesTest do
               "pagination" => %{
                 "entries" => 2,
                 "next_page" => nil,
-                "next_page_url" =>
-                  "https://seeclickfix.com/api/v2/issues?page=2&per_page=1&place=albany-county&sort=update_at&sort_direction=DESC",
+                "next_page_url" => nil,
                 "page" => 2,
                 "pages" => 2,
                 "per_page" => 1,
@@ -274,9 +273,144 @@ defmodule ExSeeClickFix.IssuesTest do
             }
           }
         }
+
+      # capped-place: 3 issues but the API only allows 2 pages per query
+      # (page_limit: 2 in the test), so the stream has to open a second
+      # window with `after` to reach issue 3.
+      %{
+        method: :get,
+        url: "https://seeclickfix.com/api/v2/issues",
+        query: [
+          per_page: 1,
+          sort: "created_at",
+          sort_direction: "ASC",
+          place_url: "capped-place"
+        ]
+      } ->
+        mock_page(
+          [mock_issue(1, "2021-01-01T10:00:00Z")],
+          mock_pagination(entries: 3, page: 1, pages: 3, next_page: 2)
+        )
+
+      %{
+        method: :get,
+        url: "https://seeclickfix.com/api/v2/issues",
+        query: [
+          per_page: 1,
+          sort: "created_at",
+          sort_direction: "ASC",
+          page: 2,
+          place_url: "capped-place"
+        ]
+      } ->
+        mock_page(
+          [mock_issue(2, "2021-01-01T11:00:00Z")],
+          mock_pagination(entries: 3, page: 2, pages: 3, next_page: 3)
+        )
+
+      # second window: `after` is inclusive, so issue 2 comes back again
+      %{
+        method: :get,
+        url: "https://seeclickfix.com/api/v2/issues",
+        query: [
+          per_page: 1,
+          sort: "created_at",
+          sort_direction: "ASC",
+          after: "2021-01-01T11:00:00Z",
+          place_url: "capped-place"
+        ]
+      } ->
+        mock_page(
+          [mock_issue(2, "2021-01-01T11:00:00Z")],
+          mock_pagination(entries: 2, page: 1, pages: 2, next_page: 2)
+        )
+
+      %{
+        method: :get,
+        url: "https://seeclickfix.com/api/v2/issues",
+        query: [
+          per_page: 1,
+          sort: "created_at",
+          sort_direction: "ASC",
+          after: "2021-01-01T11:00:00Z",
+          page: 2,
+          place_url: "capped-place"
+        ]
+      } ->
+        mock_page(
+          [mock_issue(3, "2021-01-01T12:00:00Z")],
+          mock_pagination(entries: 2, page: 2, pages: 2, next_page: nil)
+        )
+
+      # stuck-place: every page carries the same created_at, so the cursor
+      # can never advance past the page limit
+      %{
+        method: :get,
+        url: "https://seeclickfix.com/api/v2/issues",
+        query: [
+          per_page: 1,
+          sort: "created_at",
+          sort_direction: "ASC",
+          place_url: "stuck-place"
+        ]
+      } ->
+        mock_page(
+          [mock_issue(1, "2021-01-01T10:00:00Z")],
+          mock_pagination(entries: 3, page: 1, pages: 3, next_page: 2)
+        )
+
+      %{
+        method: :get,
+        url: "https://seeclickfix.com/api/v2/issues",
+        query: [
+          per_page: 1,
+          sort: "created_at",
+          sort_direction: "ASC",
+          after: "2021-01-01T10:00:00Z",
+          place_url: "stuck-place"
+        ]
+      } ->
+        mock_page(
+          [mock_issue(1, "2021-01-01T10:00:00Z")],
+          mock_pagination(entries: 2, page: 1, pages: 2, next_page: 2)
+        )
     end)
 
     :ok
+  end
+
+  defp mock_issue(id, timestamp) do
+    %{
+      "id" => id,
+      "status" => "Open",
+      "summary" => "Issue #{id}",
+      "created_at" => timestamp,
+      "updated_at" => timestamp
+    }
+  end
+
+  defp mock_pagination(opts) do
+    %{
+      "entries" => opts[:entries],
+      "page" => opts[:page],
+      "pages" => opts[:pages],
+      "per_page" => 1,
+      "next_page" => opts[:next_page],
+      "next_page_url" => nil,
+      "previous_page" => nil,
+      "previous_page_url" => nil
+    }
+  end
+
+  defp mock_page(issues, pagination) do
+    %Tesla.Env{
+      status: 200,
+      body: %{
+        "errors" => %{},
+        "issues" => issues,
+        "metadata" => %{"pagination" => pagination}
+      }
+    }
   end
 
   describe "list/1" do
@@ -377,6 +511,25 @@ defmodule ExSeeClickFix.IssuesTest do
                  url: "https://seeclickfix.com/api/v2/issues/8958565"
                }
              ]
+    end
+
+    test "pages past the API page limit by windowing on created_at" do
+      client = ExSeeClickFix.Client.new("capped-place")
+
+      ids =
+        ExSeeClickFix.Issues.stream_list(client, per_page: 1, page_limit: 2)
+        |> Enum.map(& &1.id)
+
+      assert ids == [1, 2, 3]
+    end
+
+    test "raises when the created_at cursor cannot advance" do
+      client = ExSeeClickFix.Client.new("stuck-place")
+
+      assert_raise RuntimeError, ~r/cursor is stuck/, fn ->
+        ExSeeClickFix.Issues.stream_list(client, per_page: 1, page_limit: 1)
+        |> Enum.to_list()
+      end
     end
   end
 end
