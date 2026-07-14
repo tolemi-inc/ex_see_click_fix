@@ -10,7 +10,7 @@ defmodule ExSeeClickFix.IssuesTest do
         method: :get,
         url: "https://seeclickfix.com/api/v2/issues",
         query: [
-          sort: "created_at",
+          sort: "updated_at",
           sort_direction: "DESC",
           per_page: 1,
           place_url: "albany-county-single-page"
@@ -84,7 +84,7 @@ defmodule ExSeeClickFix.IssuesTest do
                 "entries" => 2,
                 "next_page" => 2,
                 "next_page_url" =>
-                  "https://seeclickfix.com/api/v2/issues?page=2&per_page=1&place=albany-county&sort=created_at&sort_direction=DESC",
+                  "https://seeclickfix.com/api/v2/issues?page=2&per_page=1&place=albany-county&sort=updated_at&sort_direction=DESC",
                 "page" => 1,
                 "pages" => 2,
                 "per_page" => 1,
@@ -100,7 +100,7 @@ defmodule ExSeeClickFix.IssuesTest do
         url: "https://seeclickfix.com/api/v2/issues",
         query: [
           per_page: 1,
-          sort: "created_at",
+          sort: "updated_at",
           sort_direction: "ASC",
           place_url: "albany-county-two-pages"
         ]
@@ -173,7 +173,7 @@ defmodule ExSeeClickFix.IssuesTest do
                 "entries" => 2,
                 "next_page" => 2,
                 "next_page_url" =>
-                  "https://seeclickfix.com/api/v2/issues?page=2&per_page=1&place=albany-county&sort=created_at&sort_direction=ASC",
+                  "https://seeclickfix.com/api/v2/issues?page=2&per_page=1&place=albany-county&sort=updated_at&sort_direction=ASC",
                 "page" => 1,
                 "pages" => 2,
                 "per_page" => 1,
@@ -189,7 +189,7 @@ defmodule ExSeeClickFix.IssuesTest do
         url: "https://seeclickfix.com/api/v2/issues",
         query: [
           per_page: 1,
-          sort: "created_at",
+          sort: "updated_at",
           sort_direction: "ASC",
           page: 2,
           place_url: "albany-county-two-pages"
@@ -282,7 +282,7 @@ defmodule ExSeeClickFix.IssuesTest do
         url: "https://seeclickfix.com/api/v2/issues",
         query: [
           per_page: 1,
-          sort: "created_at",
+          sort: "updated_at",
           sort_direction: "ASC",
           place_url: "capped-place"
         ]
@@ -297,7 +297,7 @@ defmodule ExSeeClickFix.IssuesTest do
         url: "https://seeclickfix.com/api/v2/issues",
         query: [
           per_page: 1,
-          sort: "created_at",
+          sort: "updated_at",
           sort_direction: "ASC",
           page: 2,
           place_url: "capped-place"
@@ -314,9 +314,9 @@ defmodule ExSeeClickFix.IssuesTest do
         url: "https://seeclickfix.com/api/v2/issues",
         query: [
           per_page: 1,
-          sort: "created_at",
+          sort: "updated_at",
           sort_direction: "ASC",
-          after: "2021-01-01T11:00:00Z",
+          updated_at_after: "2021-01-01T11:00:00Z",
           place_url: "capped-place"
         ]
       } ->
@@ -330,9 +330,9 @@ defmodule ExSeeClickFix.IssuesTest do
         url: "https://seeclickfix.com/api/v2/issues",
         query: [
           per_page: 1,
-          sort: "created_at",
+          sort: "updated_at",
           sort_direction: "ASC",
-          after: "2021-01-01T11:00:00Z",
+          updated_at_after: "2021-01-01T11:00:00Z",
           page: 2,
           place_url: "capped-place"
         ]
@@ -349,7 +349,7 @@ defmodule ExSeeClickFix.IssuesTest do
         url: "https://seeclickfix.com/api/v2/issues",
         query: [
           per_page: 1,
-          sort: "created_at",
+          sort: "updated_at",
           sort_direction: "ASC",
           place_url: "stuck-place"
         ]
@@ -364,9 +364,9 @@ defmodule ExSeeClickFix.IssuesTest do
         url: "https://seeclickfix.com/api/v2/issues",
         query: [
           per_page: 1,
-          sort: "created_at",
+          sort: "updated_at",
           sort_direction: "ASC",
-          after: "2021-01-01T10:00:00Z",
+          updated_at_after: "2021-01-01T10:00:00Z",
           place_url: "stuck-place"
         ]
       } ->

@@ -12,16 +12,20 @@ defmodule ExSeeClickFix.Issues do
   @doc """
   Streams all issues, transparently working around the API's page limit.
 
-  Results are requested sorted by `created_at` ascending. Whenever the next
+  Results are requested sorted by `updated_at` ascending. Whenever the next
   page would exceed the page limit, a new query window is opened with
-  `after` set to the newest `created_at` seen so far, which resets pagination.
-  `after` is inclusive (`created_at >= after`), so issues at the window
-  boundary are returned twice and deduplicated by id.
+  `updated_at_after` set to the newest `updated_at` seen so far, which resets
+  pagination. `updated_at` only ever moves forward, so an ascending cursor
+  cannot miss issues; issues that reappear (the inclusive window boundary, or
+  issues updated while the stream is running) are deduplicated by id and
+  emitted once, with the state from when they were first seen.
 
-  Options are passed through to the API, except:
+  Options are passed through to the API, so `updated_at_after` /
+  `updated_at_before` can be used to pull recently updated issues only.
+  Exceptions:
 
     * `:page_limit` - deepest page requested per window, defaults to 25
-    * `:sort` / `:sort_direction` - always overridden with `created_at` ASC,
+    * `:sort` / `:sort_direction` - always overridden with `updated_at` ASC,
       required for the cursor to advance
   """
   def stream_list(client, options \\ []) do
@@ -30,7 +34,7 @@ defmodule ExSeeClickFix.Issues do
     options =
       options
       |> Keyword.put_new(:per_page, 100)
-      |> Keyword.merge(sort: "created_at", sort_direction: "ASC")
+      |> Keyword.merge(sort: "updated_at", sort_direction: "ASC")
 
     Stream.resource(
       fn ->
@@ -72,7 +76,7 @@ defmodule ExSeeClickFix.Issues do
   defp next_window(%{cursor: cursor, window_after: window_after} = meta) do
     if is_nil(cursor) or cursor == window_after do
       raise "cannot page past page #{meta.page_limit}: " <>
-              "created_at cursor is stuck at #{inspect(cursor)}"
+              "updated_at cursor is stuck at #{inspect(cursor)}"
     end
 
     Logger.info("page limit reached - starting new window after #{cursor}")
@@ -103,32 +107,31 @@ defmodule ExSeeClickFix.Issues do
 
   defp build_query(%{options: options, window_after: window_after, page: page}) do
     options
-    |> merge_unless_nil(:after, window_after && DateTime.to_iso8601(window_after))
+    |> merge_unless_nil(:updated_at_after, window_after && DateTime.to_iso8601(window_after))
     |> merge_unless_nil(:page, page)
   end
 
   defp merge_unless_nil(options, _key, nil), do: options
   defp merge_unless_nil(options, key, value), do: Keyword.merge(options, [{key, value}])
 
-  # Remembers the newest created_at seen (the next window's `after` cursor)
-  # and the ids of the issues carrying that exact timestamp, so the inclusive
-  # boundary of the next window can be deduplicated.
+  # Remembers the newest updated_at seen (the next window's `updated_at_after`
+  # cursor) and every emitted id. updated_at is mutable, so an issue updated
+  # while the stream runs can reappear in a later window; keeping all ids
+  # guarantees each issue is emitted exactly once.
   defp track_cursor(meta, issues) do
-    Enum.reduce(issues, meta, fn
-      %{created_at: nil}, meta ->
-        meta
+    Enum.reduce(issues, meta, fn issue, %{cursor: cursor, seen_ids: seen_ids} = meta ->
+      meta = %{meta | seen_ids: MapSet.put(seen_ids, issue.id)}
 
-      issue, %{cursor: cursor, seen_ids: seen_ids} = meta ->
-        cond do
-          is_nil(cursor) or DateTime.compare(issue.created_at, cursor) == :gt ->
-            %{meta | cursor: issue.created_at, seen_ids: MapSet.new([issue.id])}
+      cond do
+        is_nil(issue.updated_at) ->
+          meta
 
-          DateTime.compare(issue.created_at, cursor) == :eq ->
-            %{meta | seen_ids: MapSet.put(seen_ids, issue.id)}
+        is_nil(cursor) or DateTime.compare(issue.updated_at, cursor) == :gt ->
+          %{meta | cursor: issue.updated_at}
 
-          true ->
-            meta
-        end
+        true ->
+          meta
+      end
     end)
   end
 
@@ -159,7 +162,7 @@ defmodule ExSeeClickFix.Issues do
   end
 
   def request(client, options \\ []) do
-    default_options = [per_page: 100, sort: "created_at", sort_direction: "DESC"]
+    default_options = [per_page: 100, sort: "updated_at", sort_direction: "DESC"]
     query = Keyword.merge(default_options, options)
 
     ExSeeClickFix.Request.get(client, @resource, query: query)
