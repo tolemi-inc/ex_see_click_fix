@@ -88,17 +88,14 @@ defmodule ExSeeClickFix.Issues do
     case request(client, build_query(meta)) do
       {:ok, %{status: 200} = response} ->
         pagination = get_pagination(response)
-
-        issues =
-          response
-          |> get_issues()
-          |> Enum.reject(&MapSet.member?(meta.seen_ids, &1.id))
+        fetched = get_issues(response)
+        fresh = Enum.reject(fetched, &MapSet.member?(meta.seen_ids, &1.id))
 
         Logger.info(
           "pulled #{Pagination.progress(pagination)} / #{Pagination.entries(pagination)}"
         )
 
-        {issues, %{track_cursor(meta, issues) | pagination: pagination}}
+        {fresh, %{track_cursor(meta, fetched) | pagination: pagination}}
 
       {:ok, response} ->
         raise "Something went south: #{inspect(response)}"
@@ -115,9 +112,11 @@ defmodule ExSeeClickFix.Issues do
   defp merge_unless_nil(options, key, value), do: Keyword.merge(options, [{key, value}])
 
   # Remembers the newest updated_at seen (the next window's `updated_at_after`
-  # cursor) and every emitted id. updated_at is mutable, so an issue updated
+  # cursor) and every fetched id. updated_at is mutable, so an issue updated
   # while the stream runs can reappear in a later window; keeping all ids
-  # guarantees each issue is emitted exactly once.
+  # guarantees each issue is emitted exactly once. The cursor is tracked over
+  # every fetched issue - duplicates included - so a window filled with
+  # already-seen issues still advances instead of tripping the stuck guard.
   defp track_cursor(meta, issues) do
     Enum.reduce(issues, meta, fn issue, %{cursor: cursor, seen_ids: seen_ids} = meta ->
       meta = %{meta | seen_ids: MapSet.put(seen_ids, issue.id)}

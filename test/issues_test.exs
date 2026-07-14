@@ -276,7 +276,7 @@ defmodule ExSeeClickFix.IssuesTest do
 
       # capped-place: 3 issues but the API only allows 2 pages per query
       # (page_limit: 2 in the test), so the stream has to open a second
-      # window with `after` to reach issue 3.
+      # window with `updated_at_after` to reach issue 3.
       %{
         method: :get,
         url: "https://seeclickfix.com/api/v2/issues",
@@ -342,7 +342,7 @@ defmodule ExSeeClickFix.IssuesTest do
           mock_pagination(entries: 2, page: 2, pages: 2, next_page: nil)
         )
 
-      # stuck-place: every page carries the same created_at, so the cursor
+      # stuck-place: every page carries the same updated_at, so the cursor
       # can never advance past the page limit
       %{
         method: :get,
@@ -373,6 +373,90 @@ defmodule ExSeeClickFix.IssuesTest do
         mock_page(
           [mock_issue(1, "2021-01-01T10:00:00Z")],
           mock_pagination(entries: 2, page: 1, pages: 2, next_page: 2)
+        )
+
+      # resurfaced-place: issue 1 is updated while the stream runs, so the
+      # second window returns only that already-seen issue with a newer
+      # updated_at - the duplicate must still advance the cursor
+      %{
+        method: :get,
+        url: "https://seeclickfix.com/api/v2/issues",
+        query: [
+          per_page: 1,
+          sort: "updated_at",
+          sort_direction: "ASC",
+          place_url: "resurfaced-place"
+        ]
+      } ->
+        mock_page(
+          [mock_issue(1, "2021-01-01T10:00:00Z")],
+          mock_pagination(entries: 3, page: 1, pages: 3, next_page: 2)
+        )
+
+      %{
+        method: :get,
+        url: "https://seeclickfix.com/api/v2/issues",
+        query: [
+          per_page: 1,
+          sort: "updated_at",
+          sort_direction: "ASC",
+          updated_at_after: "2021-01-01T10:00:00Z",
+          place_url: "resurfaced-place"
+        ]
+      } ->
+        mock_page(
+          [mock_issue(1, "2021-01-01T11:00:00Z")],
+          mock_pagination(entries: 2, page: 1, pages: 2, next_page: 2)
+        )
+
+      %{
+        method: :get,
+        url: "https://seeclickfix.com/api/v2/issues",
+        query: [
+          per_page: 1,
+          sort: "updated_at",
+          sort_direction: "ASC",
+          updated_at_after: "2021-01-01T11:00:00Z",
+          place_url: "resurfaced-place"
+        ]
+      } ->
+        mock_page(
+          [mock_issue(3, "2021-01-01T12:00:00Z")],
+          mock_pagination(entries: 1, page: 1, pages: 1, next_page: nil)
+        )
+
+      # incremental-place: the caller's updated_at_after is used for the
+      # first window, then overridden as the cursor advances
+      %{
+        method: :get,
+        url: "https://seeclickfix.com/api/v2/issues",
+        query: [
+          per_page: 1,
+          updated_at_after: "2020-06-01T00:00:00Z",
+          sort: "updated_at",
+          sort_direction: "ASC",
+          place_url: "incremental-place"
+        ]
+      } ->
+        mock_page(
+          [mock_issue(1, "2021-01-01T10:00:00Z")],
+          mock_pagination(entries: 2, page: 1, pages: 2, next_page: 2)
+        )
+
+      %{
+        method: :get,
+        url: "https://seeclickfix.com/api/v2/issues",
+        query: [
+          per_page: 1,
+          sort: "updated_at",
+          sort_direction: "ASC",
+          updated_at_after: "2021-01-01T10:00:00Z",
+          place_url: "incremental-place"
+        ]
+      } ->
+        mock_page(
+          [mock_issue(2, "2021-01-01T11:00:00Z")],
+          mock_pagination(entries: 1, page: 1, pages: 1, next_page: nil)
         )
     end)
 
@@ -513,7 +597,7 @@ defmodule ExSeeClickFix.IssuesTest do
              ]
     end
 
-    test "pages past the API page limit by windowing on created_at" do
+    test "pages past the API page limit by windowing on updated_at" do
       client = ExSeeClickFix.Client.new("capped-place")
 
       ids =
@@ -523,13 +607,37 @@ defmodule ExSeeClickFix.IssuesTest do
       assert ids == [1, 2, 3]
     end
 
-    test "raises when the created_at cursor cannot advance" do
+    test "raises when the updated_at cursor cannot advance" do
       client = ExSeeClickFix.Client.new("stuck-place")
 
       assert_raise RuntimeError, ~r/cursor is stuck/, fn ->
         ExSeeClickFix.Issues.stream_list(client, per_page: 1, page_limit: 1)
         |> Enum.to_list()
       end
+    end
+
+    test "advances the cursor past issues updated while the stream runs" do
+      client = ExSeeClickFix.Client.new("resurfaced-place")
+
+      ids =
+        ExSeeClickFix.Issues.stream_list(client, per_page: 1, page_limit: 1)
+        |> Enum.map(& &1.id)
+
+      assert ids == [1, 3]
+    end
+
+    test "honors the caller's updated_at_after until the cursor overtakes it" do
+      client = ExSeeClickFix.Client.new("incremental-place")
+
+      ids =
+        ExSeeClickFix.Issues.stream_list(client,
+          per_page: 1,
+          page_limit: 1,
+          updated_at_after: "2020-06-01T00:00:00Z"
+        )
+        |> Enum.map(& &1.id)
+
+      assert ids == [1, 2]
     end
   end
 end
